@@ -1,24 +1,25 @@
-# FleteCalc Pro — entorno de pruebas
+# FleteCalc Pro — versión de prueba para lanzamiento manual
 
-Esta copia usa el proyecto Firebase `fletecalc-pro-test`. No ingresar datos reales ni usarla para cobrar suscripciones.
+**Sitio de prueba:** https://yacoleiva08.github.io/FleteCalc-Pro-Test/
 
-## Estado
-- Código de interfaz copiado desde la rama de desarrollo de Balanza El Mingo.
-- Autenticación y Firestore de pruebas configurados en el código.
-- Reglas en `firestore.rules` para cotejar con las publicadas manualmente en Firebase.
-- **No está validada la seguridad empresarial, la concurrencia ni el vencimiento de licencias.**
-- No hay integración automática con Mercado Pago.
-- Nunca desplegar este `index.html` como reemplazo del sitio productivo.
+## Disponible y comprobado
+- Alta con correo y contraseña en Firebase Authentication.
+- Activación manual por el administrador tras verificar pago de ARS $10.000 / 30 días.
+- Panel de clientes: búsqueda, edición, suspensión, renovación y estados.
+- Cotizador, flota, gastos individuales y compartidos, historial y exportación.
+- Permisos empresariales: dueño, operador y lector.
+- Gastos y viajes nuevos se guardan como documentos individuales.
 
-## Publicación de pruebas
-En GitHub: Settings → Pages → Build and deployment → Deploy from a branch → `main` / `/ (root)`. Esto da una URL bajo `github.io` independiente del dominio productivo. Antes de probar Authentication, autorizar ese dominio en Firebase Authentication → Settings → Authorized domains.
+**Importante: el sitio sigue conectado al proyecto `fletecalc-pro-test` y conserva cuentas y movimientos ficticios. No se debe ofrecer como servicio comercial real ni ingresar datos de clientes hasta separar el entorno de pruebas.**
 
-## Pruebas mínimas pendientes
-1. Administrador inicia sesión y ve panel de suscriptores.
-2. Un usuario nuevo queda pendiente hasta que el administrador activa su UID.
-3. Un usuario activo puede registrar y leer datos propios.
-4. Otro usuario no puede leer ni modificar esos datos.
-5. Empresa dueña puede asignar y revocar permisos.
-6. Operador puede escribir movimientos de la empresa, lector no.
-7. Revocación y vencimiento bloquean accesos aun con sesión abierta.
-8. Dos usuarios simultáneos no deben sobrescribir movimientos.
+## Lo que falta para lanzamiento comercial real
+1. Crear o habilitar un entorno Firebase **de producción** con reglas de Firestore y acceso del administrador correcto. No reutilizar la base ficticia de test.
+2. Configurar y probar dominios autorizados, recuperación de contraseña, política de privacidad, términos y canal de soporte.
+3. Migrar y validar el esquema de suscripciones (UID + fecha de vencimiento) y no mezclarlo con el viejo sistema de códigos de la web `balanzaelmingo.com.ar`.
+4. Probar con cuentas nuevas reales y verificar aislamiento, revocaciones, vencimientos y transacciones simultáneas.
+5. Validar manualmente titular y alias de transferencia, comprobante y fecha de activación; publicar precios, condiciones y facturación.
+6. Monitorear cuotas de Firebase Spark. El plan gratuito puede alcanzar sus límites.
+7. Mercado Pago automático queda pendiente: su rama `feature/mercadopago-recurring` **no está fusionada ni desplegada**; requiere funciones con costo potencial y pruebas reales.
+8. Antes de vincular desde la web principal, definir un dominio estable y auditar permisos y configuración de producción.
+
+El repositorio `Balanza-El-Mingo` (dominio oficial) no se modifica en este trabajo.

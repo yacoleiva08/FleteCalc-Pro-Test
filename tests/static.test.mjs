@@ -46,3 +46,13 @@ test('Las cuentas antiguas pueden seguir sin correo y estado, sin migración obl
  assert.match(html,/s\.email\|\|'Sin correo'/);
  assert.match(html,/expiresAt:new Date\(0\)/);
 });
+
+test('Renovar no debe reiniciar una empresa abierta ni perder su contexto',()=>{
+  assert.match(html,/if\(companyContext\)\{\s*if\(companyContext\.id===user\.uid\)/);
+  assert.match(html,/if\(currentSession\?\.uid===user\.uid && currentSession\.role==='user'\)/);
+});
+test('El entorno de pruebas no simula pagos automáticos',()=>{
+  assert.match(html,/ENTORNO DE PRUEBAS/);
+  assert.match(html,/activaciones se verifican manualmente/);
+  assert.match(html,/projectId: "fletecalc-pro-test"/);
+});
