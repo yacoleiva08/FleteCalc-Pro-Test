@@ -767,28 +767,31 @@
 
         <div class="panel-card rounded-2xl p-5 space-y-4">
           <div>
-            <h3 class="text-base font-extrabold text-white">Suscriptores Activos ($10.000 ARS / mes)</h3>
-            <p class="text-xs text-slate-400">Activá cuentas por UID después de verificar el pago.</p>
+            <h3 class="text-base font-extrabold text-white">Gestión de suscripciones ($10.000 ARS / mes)</h3>
+            <p class="text-xs text-slate-400">Usá UID solo para el alta inicial. Después buscá por nombre o correo, suspendé y reactivá sin volver a pedirlo. Verificá el pago antes de activar.</p>
           </div>
-          <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-5 gap-3">
             <input id="newSubName" type="text" placeholder="Nombre / Transporte" class="px-3 py-2.5 rounded-xl bg-black border border-slate-700 text-xs text-white" />
+            <input id="newSubEmail" type="email" placeholder="Correo (opcional)" maxlength="180" class="px-3 py-2.5 rounded-xl bg-black border border-slate-700 text-xs text-white" />
             <input id="newSubPlate" type="text" placeholder="Patente (ej: AB 123 CD)" class="px-3 py-2.5 rounded-xl bg-black border border-slate-700 text-xs text-white uppercase" />
             <input id="newSubCode" type="text" placeholder="UID de Firebase" class="px-3 py-2.5 rounded-xl bg-black border border-slate-700 text-xs text-white" />
             <button onclick="addSubscriber()" class="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs">
               + Alta 30 Días
             </button>
           </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input id="subscriberSearch" oninput="renderSubscribers()" placeholder="Buscar por nombre, empresa, correo, patente o UID" class="w-full p-3 rounded-xl bg-black border border-slate-700 text-white text-sm" aria-label="Buscar clientes"/>
+            <select id="subscriberStatusFilter" onchange="renderSubscribers()" class="w-full p-3 rounded-xl bg-black border border-slate-700 text-white text-sm" aria-label="Filtrar clientes por estado">
+              <option value="all">Todos</option><option value="active">Activos</option><option value="expired">Vencidos</option><option value="suspended">Suspendidos</option>
+            </select>
+          </div>
+          <p id="subscribersSummary" class="text-sm text-slate-300" aria-live="polite"></p>
           <div class="overflow-x-auto">
             <table class="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr class="border-b border-slate-800 text-slate-400">
-                  <th class="py-2 px-2">Cliente / Transporte</th>
-                  <th class="py-2 px-2">Patente</th>
-                  <th class="py-2 px-2">UID</th>
-                  <th class="py-2 px-2">Vencimiento</th>
-                  <th class="py-2 px-2 text-right">Acciones</th>
-                </tr>
-              </thead>
+              <thead><tr class="border-b border-slate-800 text-slate-400">
+                <th class="py-2 px-2">Cliente / Transporte</th><th class="py-2 px-2">Correo</th><th class="py-2 px-2">Patente</th>
+                <th class="py-2 px-2">Estado</th><th class="py-2 px-2">Vencimiento</th><th class="py-2 px-2 text-right">Acciones</th>
+              </tr></thead>
               <tbody id="subscribersTableBody" class="divide-y divide-slate-800"></tbody>
             </table>
           </div>
@@ -1657,33 +1660,81 @@
       setTimeout(() => toast.classList.add('hidden'), 2500);
     };
 
-    window.addSubscriber = async () => {
-      if (currentSession?.role !== 'admin') return;
-      const id = document.getElementById('newSubCode').value.trim();
-      const name = document.getElementById('newSubName').value.trim();
-      const plate = document.getElementById('newSubPlate').value.trim();
-      if (!/^[A-Za-z0-9_-]{20,128}$/.test(id) || !name) return alert('Ingresá el UID y nombre del cliente.');
-      try {
-        const ref = doc(db,'subscribers',id);
-        if ((await getDoc(ref)).exists()) return alert('La cuenta ya existe. Usá renovar.');
-        const expiresAt = new Date(Date.now()+30*86400000);
-        await setDoc(ref,{name,plate,expiresAt,expires:expiresAt.toISOString().slice(0,10)});
-      } catch { alert('No se pudo activar la cuenta.'); }
+    const subscriberState = s => {
+      if(s.status==='suspended')return 'suspended';
+      const expiry=s.expiresAt?.toMillis?.() ?? Date.parse(s.expires||'');
+      return Number.isFinite(expiry)&&expiry>Date.now()?'active':'expired';
     };
-    window.renewSubscriber = async idx => {
-      const sub = subscribers[idx]; if (!sub || currentSession?.role !== 'admin') return;
-      const expiresAt = new Date(Math.max(Date.now(),sub.expiresAt?.toMillis() || 0)+30*86400000);
-      try { await setDoc(doc(db,'subscribers',sub.id),{expiresAt,expires:expiresAt.toISOString().slice(0,10)},{merge:true}); }
-      catch { alert('No se pudo renovar.'); }
+    const subscriberLabels={active:'Activo',expired:'Vencido',suspended:'Suspendido'};
+    const validSubscriberEmail=mail=>!mail||/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(mail);
+    window.addSubscriber=async()=>{
+      if(currentSession?.role!=='admin')return;
+      const id=document.getElementById('newSubCode').value.trim();
+      const name=document.getElementById('newSubName').value.trim();
+      const plate=document.getElementById('newSubPlate').value.trim().toUpperCase();
+      const email=document.getElementById('newSubEmail').value.trim().toLowerCase();
+      if(!/^[A-Za-z0-9_-]{20,128}$/.test(id)||!name)return alert('Ingresá el UID y nombre. El UID se necesita solo al dar de alta.');
+      if(!validSubscriberEmail(email))return alert('Correo inválido.');
+      try{
+        const ref=doc(db,'subscribers',id);
+        if((await getDoc(ref)).exists())return alert('Este cliente ya existe. Buscalo en la tabla para renovarlo.');
+        const expiresAt=new Date(Date.now()+30*86400000);
+        await setDoc(ref,{name,plate,email,status:'active',expiresAt,expires:expiresAt.toISOString().slice(0,10)});
+        for(const key of ['newSubCode','newSubName','newSubPlate','newSubEmail'])document.getElementById(key).value='';
+      }catch(err){console.error(err);alert('No se pudo activar la cuenta.');}
     };
-    window.removeSubscriber = async idx => {
-      const sub = subscribers[idx]; if (!sub || currentSession?.role !== 'admin' || !confirm('¿Dar de baja la suscripción?')) return;
-      try { await deleteDoc(doc(db,'subscribers',sub.id)); } catch { alert('No se pudo dar de baja.'); }
+    window.renewSubscriber=async idx=>{
+      const sub=subscribers[idx];if(!sub||currentSession?.role!=='admin')return;
+      const state=subscriberState(sub);
+      const base=state==='active'?Math.max(Date.now(),sub.expiresAt?.toMillis?.()||0):Date.now();
+      const expiresAt=new Date(base+30*86400000);
+      if(!confirm((state==='suspended'?'Reactivar':'Renovar')+' a '+(sub.name||sub.email||sub.id)+' por 30 días? ¿Verificaste el pago?'))return;
+      try{await setDoc(doc(db,'subscribers',sub.id),{status:'active',expiresAt,expires:expiresAt.toISOString().slice(0,10)},{merge:true});}
+      catch(err){console.error(err);alert('No se pudo renovar o reactivar.');}
     };
-    function renderSubscribers() {
-      const tbody = document.getElementById('subscribersTableBody');
-      if (!tbody) return;
-      tbody.innerHTML = subscribers.map((s,i)=>'<tr><td class="p-2">'+esc(s.name)+'</td><td>'+esc(s.plate)+'</td><td>'+esc(s.id)+'</td><td>'+esc(s.expires)+'</td><td><button onclick="renewSubscriber('+i+')">+30d</button> · <button onclick="removeSubscriber('+i+')">Baja</button></td></tr>').join('');
+    window.removeSubscriber=async idx=>{
+      const sub=subscribers[idx];if(!sub||currentSession?.role!=='admin'||subscriberState(sub)==='suspended')return;
+      if(!confirm('¿Suspender el acceso de '+(sub.name||sub.email||sub.id)+'? Los datos quedan guardados.'))return;
+      try{
+        // Fecha vencida corta el acceso también con las reglas Firebase ya publicadas.
+        await setDoc(doc(db,'subscribers',sub.id),{status:'suspended',suspendedAt:serverTimestamp(),expiresAt:new Date(0),expires:'1970-01-01'},{merge:true});
+      }catch(err){console.error(err);alert('No se pudo suspender.');}
+    };
+    window.editSubscriber=async idx=>{
+      const sub=subscribers[idx];if(!sub||currentSession?.role!=='admin')return;
+      const name=prompt('Nombre / empresa:',sub.name||'');if(name===null)return;
+      if(!name.trim())return alert('El nombre no puede quedar vacío.');
+      const email=prompt('Correo (opcional):',sub.email||'');if(email===null)return;
+      if(!validSubscriberEmail(email.trim()))return alert('Correo inválido.');
+      const plate=prompt('Patente (opcional):',sub.plate||'');if(plate===null)return;
+      try{await setDoc(doc(db,'subscribers',sub.id),{
+        name:name.trim().slice(0,120),email:email.trim().toLowerCase().slice(0,180),plate:plate.trim().toUpperCase().slice(0,20)
+      },{merge:true});}
+      catch(err){console.error(err);alert('No se pudieron actualizar los datos.');}
+    };
+    function renderSubscribers(){
+      const tbody=document.getElementById('subscribersTableBody');if(!tbody)return;
+      const search=(document.getElementById('subscriberSearch')?.value||'').trim().toLocaleLowerCase('es-AR');
+      const filter=document.getElementById('subscriberStatusFilter')?.value||'all';
+      const states=subscribers.map(subscriberState);
+      const count=state=>states.filter(s=>s===state).length;
+      document.getElementById('subscribersSummary').textContent=
+        'Total: '+subscribers.length+' · Activos: '+count('active')+' · Vencidos: '+count('expired')+' · Suspendidos: '+count('suspended');
+      const rows=subscribers.map((s,i)=>({s,i,state:states[i]})).filter(({s,state})=>
+        (filter==='all'||state===filter)&&(!search||[s.name,s.email,s.plate,s.id].some(v=>String(v||'').toLocaleLowerCase('es-AR').includes(search))));
+      tbody.innerHTML=rows.length?rows.map(({s,i,state})=>{
+        const color=state==='active'?'text-emerald-400':state==='expired'?'text-amber-400':'text-rose-400';
+        const action=state==='active'?'+30 días':state==='suspended'?'Reactivar 30 días':'Renovar 30 días';
+        const expiry=s.expiresAt?.toDate?.()?.toLocaleDateString('es-AR')||s.expires||'—';
+        return '<tr class="border-b border-slate-800/60">'+
+          '<td class="p-2"><strong>'+esc(s.name||'Sin nombre')+'</strong><p class="text-slate-500 text-[10px] break-all" title="Identificador interno">'+esc(s.id)+'</p></td>'+
+          '<td class="p-2">'+esc(s.email||'Sin correo')+'</td><td class="p-2">'+esc(s.plate||'—')+'</td>'+
+          '<td class="p-2 font-bold '+color+'">'+subscriberLabels[state]+'</td>'+
+          '<td class="p-2">'+(state==='suspended'?'—':esc(expiry))+'</td>'+
+          '<td class="p-2 text-right whitespace-nowrap"><button class="text-sky-400 mr-2" onclick="editSubscriber('+i+')">Editar</button>'+
+          '<button class="text-emerald-400 mr-2" onclick="renewSubscriber('+i+')">'+action+'</button>'+
+          (state==='suspended'?'':'<button class="text-rose-400" onclick="removeSubscriber('+i+')">Suspender</button>')+'</td></tr>';
+      }).join(''):'<tr><td colspan="6" class="p-5 text-center text-slate-400">No hay clientes que coincidan con la búsqueda.</td></tr>';
     }
 
     // Arranque inicial
