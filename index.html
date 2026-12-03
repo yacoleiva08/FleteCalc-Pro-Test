@@ -1136,6 +1136,7 @@
             if(companyContext) return;
             hideSession(); authMessage('Suscripción pendiente o vencida. Tu identificador para activar: '+user.uid);
             document.getElementById('companyJoin').classList.remove('hidden');
+            document.getElementById('mpSubscribePanel').classList.remove('hidden');
             return;
           }
           // Reautenticación al renovar una licencia pendiente.
