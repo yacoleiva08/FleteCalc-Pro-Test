@@ -313,9 +313,10 @@
       <div class="panel-card rounded-2xl p-6 space-y-4">
         <input id="loginEmail" type="email" autocomplete="email" placeholder="Correo electrónico" class="w-full p-3 rounded-xl bg-black border border-slate-700 text-white">
         <input id="loginPassword" type="password" autocomplete="current-password" placeholder="Contraseña" class="w-full p-3 rounded-xl bg-black border border-slate-700 text-white">
-        <div id="companyJoin" class="hidden space-y-2">
-          <input id="joinCompanyId" placeholder="Identificador de empresa" maxlength="128" class="w-full p-3 rounded-xl bg-black text-white">
-          <button type="button" onclick="joinCompany()" class="p-3 rounded-xl bg-sky-500 text-black">Ingresar a empresa</button>
+        <div id="companyJoin" class="hidden rounded-xl border border-slate-700 p-3 space-y-2">
+          <p class="text-xs text-slate-300"><strong>¿Sos empleado de una empresa?</strong> Solo en ese caso usá su identificador. Los clientes particulares no necesitan completar este campo.</p>
+          <input id="joinCompanyId" placeholder="Identificador de empresa (solo empleados)" maxlength="128" class="w-full p-3 rounded-xl bg-black text-white">
+          <button type="button" onclick="joinCompany()" class="p-3 rounded-xl bg-slate-700 text-white">Entrar como empleado</button>
         </div>
         <p id="authError" class="hidden text-xs text-rose-400"></p>
         <button onclick="handleLogin()" class="w-full p-3 rounded-xl bg-sky-500 text-black font-bold">Ingresar</button>
