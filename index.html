@@ -1043,6 +1043,7 @@
     };
     function hideSession() {
       if(companyUnsubscribe) companyUnsubscribe(); companyUnsubscribe=null;
+      if(membershipUnsubscribe) membershipUnsubscribe(); membershipUnsubscribe=null;
       companyContext = null; document.getElementById('employeeList').replaceChildren(); document.getElementById('companyOwnerControls').classList.add('hidden'); document.getElementById('companyStatus').textContent='';
       document.getElementById('companyJoin').classList.add('hidden');
       finance = [];
@@ -1229,6 +1230,7 @@
     };
     let companyContext = null;
     let companyUnsubscribe = null;
+    let membershipUnsubscribe = null;
     const validCompanyId = id => /^[A-Za-z0-9_-]{1,128}$/.test(id);
     window.createCompany = async () => {
       const uid=auth.currentUser?.uid;
@@ -1252,6 +1254,7 @@
       const uid=auth.currentUser?.uid, id=document.getElementById('companyId').value.trim();
       if(!uid||!validCompanyId(id)) return alert('Identificador inválido.');
       if(companyUnsubscribe) companyUnsubscribe(); companyUnsubscribe=null;
+      if(membershipUnsubscribe) membershipUnsubscribe(); membershipUnsubscribe=null;
       companyContext=null;
       document.getElementById('companyOwnerControls').classList.add('hidden');
       document.getElementById('employeeList').replaceChildren();
@@ -1273,7 +1276,25 @@
           initApp();renderFleet();renderFinance();renderHistory();
         };
         apply(snap.data()); switchTab('empresa');
-        companyUnsubscribe=onSnapshot(doc(db,'companies',id),next=>{if(next.exists())apply(next.data());else hideSession();},()=>{hideSession();authMessage('Acceso empresarial no disponible.');});
+        companyUnsubscribe=onSnapshot(doc(db,'companies',id),next=>{if(next.exists())apply(next.data());else {hideSession();authMessage('La empresa ya no está disponible.');}},()=>{hideSession();authMessage('Acceso empresarial no disponible.');});
+        if(role!=='owner'){
+          membershipUnsubscribe=onSnapshot(doc(db,'companies',id,'members',uid),memberSnap=>{
+            if(companyContext!==ctx) return;
+            const nextRole=memberSnap.data()?.role;
+            if(!memberSnap.exists() || !['operator','reader'].includes(nextRole)){
+              hideSession();
+              authMessage('El dueño revocó tu acceso empresarial. Cerrá sesión y volvé a ingresar para usar tu cuenta personal.');
+            } else if(nextRole!==ctx.role){
+              ctx.role=nextRole;
+              document.getElementById('companyStatus').textContent=(snap.data().name||'Empresa')+' · '+id+' · '+nextRole;
+              renderFleet();
+            }
+          },()=>{
+            if(companyContext!==ctx) return;
+            hideSession();
+            authMessage('No se pudo verificar tu permiso empresarial.');
+          });
+        }
         document.getElementById('companyStatus').textContent=(snap.data().name||'Empresa')+' · '+id+' · '+role;
         if(role==='owner'){document.getElementById('companyOwnerControls').classList.remove('hidden');await refreshEmployees();}
       } catch { authMessage('Empresa no disponible o sin permiso.'); }
