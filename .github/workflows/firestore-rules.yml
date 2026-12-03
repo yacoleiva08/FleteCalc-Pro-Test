@@ -19,5 +19,7 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Validate JavaScript, interface and environment
         run: node --test tests/static.test.mjs
+      - name: Test Mercado Pago webhook signatures and payment guards
+        run: node --check functions/index.js && node --test functions/tests/*.test.cjs
       - name: Test rules using isolated Firestore emulator
         run: npm run test:emulator
