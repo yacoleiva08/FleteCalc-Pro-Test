@@ -37,7 +37,7 @@
       <a href="#inicio" onclick="showMainSite()" class="flex items-center gap-3 group">
         <div class="h-11 w-auto flex items-center bg-black rounded-lg overflow-hidden border border-slate-800 px-1.5">
           <img
-            src="./logo-balanza-el-mingo.jpg"
+            src="https://balanzaelmingo.com.ar/logo-balanza-el-mingo.jpg"
             alt="Logo Balanza El Mingo"
             class="h-9 w-auto object-contain"
             onerror="this.style.display='none'; document.getElementById('fallbackLogoHeader').classList.remove('hidden');"
@@ -323,7 +323,7 @@
         <button onclick="registerAccount()" class="w-full p-3 rounded-xl border border-sky-500 text-sky-400">Crear cuenta</button>
         <button onclick="resetPassword()" class="text-xs text-sky-400">Recuperar contraseña</button>
         <button onclick="logout()" class="block text-xs text-slate-400">Cerrar sesión</button>
-        <p class="text-xs text-slate-400">La suscripción se activa manualmente después del pago. No compartas tu contraseña.</p>
+        <p class="text-xs text-slate-400">Pagos y activaciones se verifican manualmente por WhatsApp. No compartas tu contraseña ni datos bancarios por chat.</p>
       </div>
 
       <div class="panel-card rounded-2xl p-5 border-sky-500/35 space-y-4">
@@ -367,7 +367,7 @@
         <div id="paymentInfoBox" class="hidden p-3 rounded-xl bg-black border border-slate-800 text-xs text-slate-300 space-y-1">
           <p class="font-bold text-white">Suscripción Mensual: $ 10.000,00 ARS</p>
           <p>Alias Transferencia / MP: <span class="text-sky-400 font-mono font-bold">yacoleiva</span></p>
-          <p class="text-[11px] text-slate-400">Mandá el comprobante al 2923 44-4424 con tu nombre y patente para activar tu código por 30 días.</p>
+          <p class="text-[11px] text-slate-400">Antes de transferir, verificá el alias y el titular con Balanza El Mingo por WhatsApp. Enviá tu comprobante con el nombre o razón social y el correo de tu cuenta; la activación es manual.</p>
         </div>
       </div>
     </div>
@@ -1070,7 +1070,7 @@
       const activate = async (role, license) => {
         try {
           const snap = await getDoc(doc(db,'accounts',user.uid));
-          if (generation !== authGeneration) return;
+          if (generation !== authGeneration || auth.currentUser?.uid!==user.uid) return;
           const data = snap.data() || {};
           fleet = {type:'particular',name:'',trucks:[],drivers:[],...(data.fleet || {})};
           userParams = {...defaultParams,...(data.params || {})};
@@ -1088,14 +1088,29 @@
       } else {
         stopLicense = onSnapshot(doc(db,'subscribers',user.uid), snap => {
           const license = snap.data();
+          if(generation!==authGeneration)return;
           if (!license || !license.expiresAt || license.expiresAt.toMillis() <= Date.now()) {
-            if(companyContext) return;
-            hideSession(); authMessage('Suscripción pendiente o vencida. Tu identificador para activar: '+user.uid);
+            if(companyContext){
+              // La empresa puede dar acceso a empleados sin licencia particular.
+              if(companyContext.id!==user.uid)return;
+            }
+            hideSession();
+            authMessage('Suscripción pendiente o vencida. Tu identificador para activar: '+user.uid);
             document.getElementById('companyJoin').classList.remove('hidden');
             return;
           }
-          // Reautenticación al renovar una licencia pendiente.
-          if (generation !== authGeneration) return;
+          if(companyContext){
+            if(companyContext.id===user.uid){
+              currentSession.expires=license.expires||'';
+              document.getElementById('userBadge').textContent='EMPRESA ACTIVA · Vence '+currentSession.expires;
+            }
+            return;
+          }
+          if(currentSession?.uid===user.uid && currentSession.role==='user'){
+            currentSession.expires=license.expires||'';
+            document.getElementById('userBadge').textContent='ACTIVO · Vence '+currentSession.expires;
+            return;
+          }
           activate('user',license);
         },()=>authMessage('No se pudo verificar la suscripción.'));
       }
@@ -1341,7 +1356,7 @@
             const nextRole=memberSnap.data()?.role;
             if(!memberSnap.exists() || !['operator','reader'].includes(nextRole)){
               hideSession();
-              authMessage('Tu acceso a Transporte Prueba fue revocado. Ya no podés consultar sus datos.');
+              authMessage('El dueño revocó tu acceso empresarial. Ya no podés consultar sus datos.');
               alert('El dueño revocó tu acceso empresarial. Los datos compartidos ya no están disponibles.');
             } else if(nextRole!==ctx.role){
               ctx.role=nextRole;
