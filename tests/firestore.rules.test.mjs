@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import {
   initializeTestEnvironment, assertSucceeds, assertFails
 } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, Timestamp } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, addDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
 
 const projectId = 'demo-fletecalc-test';
 const adminId = 'KNoelWSfLQb6xKW7OCgCISav68E3';
@@ -126,4 +126,63 @@ test('Empleados no pueden borrar la empresa ni modificar su nombre', async () =>
   await assertFails(deleteDoc(company(employeeId)));
   await assertFails(updateDoc(company(employeeId),{name:'Nombre alterado'}));
   await assertFails(deleteDoc(company(readerId)));
+});
+
+const record = (plate='AE123FG', amount=235000) => ({
+  plate,date:'2026-12-03',kind:'combustible',amount,liters:100,note:'Prueba concurrente',
+  createdBy: employeeId,createdAt:serverTimestamp()
+});
+const trip = () => ({
+  date:'03/12/2026',route:'Buenos Aires - Rosario',totalKm:300,gross:900000,
+  totalCost:500000,net:400000,minSuggested:600000,createdBy:employeeId,createdAt:serverTimestamp()
+});
+test('Operadores simultáneos pueden guardar movimientos independientes sin sobrescritura', async () => {
+  const source=collection(as(employeeId),'companies',ownerId,'movements');
+  const [a,b]=await Promise.all([
+    assertSucceeds(addDoc(source,record('AE123FG',235000))),
+    assertSucceeds(addDoc(source,record('AB123CD',100000)))
+  ]);
+  assert.notEqual(a.id,b.id);
+  const snap=await assertSucceeds(getDocs(collection(as(ownerId),'companies',ownerId,'movements')));
+  assert.equal(snap.size,2);
+  assert.equal(snap.docs.reduce((sum,d)=>sum+d.data().amount,0),335000);
+});
+test('Un lector puede ver movimientos pero no crearlos ni borrarlos', async () => {
+  const docs=collection(as(employeeId),'companies',ownerId,'movements');
+  const created=await assertSucceeds(addDoc(docs,record()));
+  await assertSucceeds(getDocs(collection(as(readerId),'companies',ownerId,'movements')));
+  await assertFails(addDoc(collection(as(readerId),'companies',ownerId,'movements'),{...record(),createdBy:readerId}));
+  await assertFails(deleteDoc(doc(as(readerId),'companies',ownerId,'movements',created.id)));
+  await assertFails(deleteDoc(doc(as(employeeId),'companies',ownerId,'movements',created.id)));
+  await assertSucceeds(deleteDoc(doc(as(ownerId),'companies',ownerId,'movements',created.id)));
+});
+test('Un operador no puede atribuirse registros a otro usuario', async () => {
+  await assertFails(addDoc(collection(as(employeeId),'companies',ownerId,'movements'),{...record(),createdBy:ownerId}));
+  await assertFails(addDoc(collection(as(employeeId),'companies',ownerId,'movements'),{...record(),admin:true}));
+});
+test('Documentos económicos personales están aislados entre clientes', async () => {
+  const own=collection(as(clientA),'accounts',clientA,'movements');
+  const created=await assertSucceeds(addDoc(own,{...record(),createdBy:clientA}));
+  await assertFails(getDoc(doc(as(clientB),'accounts',clientA,'movements',created.id)));
+  await assertFails(getDocs(collection(as(clientB),'accounts',clientA,'movements')));
+  await assertFails(addDoc(collection(as(clientB),'accounts',clientA,'movements'),{...record(),createdBy:clientB}));
+});
+test('Los viajes se guardan por separado, respetando el rol de cada empleado', async () => {
+  const trips=collection(as(employeeId),'companies',ownerId,'trips');
+  const created=await assertSucceeds(addDoc(trips,trip()));
+  await assertSucceeds(getDoc(doc(as(readerId),'companies',ownerId,'trips',created.id)));
+  await assertFails(addDoc(collection(as(readerId),'companies',ownerId,'trips'),{...trip(),createdBy:readerId}));
+  await assertFails(deleteDoc(doc(as(employeeId),'companies',ownerId,'trips',created.id)));
+});
+test('La revocación de empleados bloquea también subcolecciones económicas', async () => {
+  await assertSucceeds(deleteDoc(member(ownerId,employeeId)));
+  await assertFails(addDoc(collection(as(employeeId),'companies',ownerId,'movements'),record()));
+  await assertFails(getDocs(collection(as(employeeId),'companies',ownerId,'movements')));
+});
+test('Vencimiento de suscripción bloquea registros individuales', async () => {
+  await env.withSecurityRulesDisabled(async ctx => {
+    await setDoc(doc(ctx.firestore(),'subscribers',ownerId),{expiresAt:Timestamp.fromMillis(Date.now()-86400000)});
+  });
+  await assertFails(addDoc(collection(as(employeeId),'companies',ownerId,'movements'),record()));
+  await assertFails(getDocs(collection(as(readerId),'companies',ownerId,'trips')));
 });
