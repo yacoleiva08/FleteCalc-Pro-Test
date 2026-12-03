@@ -104,3 +104,26 @@ test('Usuarios anónimos no acceden a información privada', async () => {
   await assertFails(getDoc(doc(db,'companies',ownerId)));
   await assertSucceeds(getDoc(doc(db,'config','pricing')));
 });
+
+test('Revocar membresía impide lecturas y escrituras posteriores', async () => {
+  await assertSucceeds(getDoc(company(employeeId)));
+  await assertSucceeds(deleteDoc(member(ownerId,employeeId)));
+  await assertFails(getDoc(company(employeeId)));
+  await assertFails(updateDoc(company(employeeId),{finance:[{amount:25}]}));
+});
+
+test('Una membresía no da permisos en otra empresa', async () => {
+  await env.withSecurityRulesDisabled(async ctx => {
+    const db=ctx.firestore();
+    await setDoc(doc(db,'subscribers','other-owner'),{expiresAt:Timestamp.fromMillis(Date.now()+86400000)});
+    await setDoc(doc(db,'companies','other-owner'),{name:'Otra empresa',finance:[]});
+  });
+  await assertFails(getDoc(company(employeeId,'other-owner')));
+  await assertFails(updateDoc(company(employeeId,'other-owner'),{finance:[{amount:1}]}));
+});
+
+test('Empleados no pueden borrar la empresa ni modificar su nombre', async () => {
+  await assertFails(deleteDoc(company(employeeId)));
+  await assertFails(updateDoc(company(employeeId),{name:'Nombre alterado'}));
+  await assertFails(deleteDoc(company(readerId)));
+});
