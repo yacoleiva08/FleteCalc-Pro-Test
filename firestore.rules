@@ -20,15 +20,56 @@ service cloud.firestore {
    allow get: if admin() || owner(uid);
    allow list, write: if admin();
   }
+  function allowedRecordFields() {
+   return request.resource.data.keys().hasOnly(['plate','date','kind','amount','liters','note','createdBy','createdAt'])
+     && request.resource.data.keys().hasAll(['plate','date','kind','amount','liters','note','createdBy','createdAt'])
+     && request.resource.data.plate is string && request.resource.data.plate.size() <= 15
+     && request.resource.data.date is string && request.resource.data.date.size() == 10
+     && request.resource.data.kind in ['ingreso','combustible','mantenimiento','gasto']
+     && request.resource.data.amount is number && request.resource.data.amount > 0 && request.resource.data.amount <= 1000000000000
+     && request.resource.data.liters is number && request.resource.data.liters >= 0 && request.resource.data.liters <= 1000000
+     && request.resource.data.note is string && request.resource.data.note.size() <= 160
+     && request.resource.data.createdBy == request.auth.uid
+     && request.resource.data.createdAt == request.time;
+  }
+  function allowedTripFields() {
+   return request.resource.data.keys().hasOnly(['date','route','totalKm','gross','totalCost','net','minSuggested','createdBy','createdAt'])
+     && request.resource.data.keys().hasAll(['date','route','totalKm','gross','totalCost','net','minSuggested','createdBy','createdAt'])
+     && request.resource.data.date is string && request.resource.data.date.size() <= 32
+     && request.resource.data.route is string && request.resource.data.route.size() <= 200
+     && request.resource.data.totalKm is number && request.resource.data.totalKm >= 0
+     && request.resource.data.gross is number && request.resource.data.totalCost is number
+     && request.resource.data.net is number && request.resource.data.minSuggested is number
+     && request.resource.data.createdBy == request.auth.uid
+     && request.resource.data.createdAt == request.time;
+  }
   match /accounts/{uid} {
    allow read, write: if owner(uid) && (admin() || active(uid));
+   match /movements/{movementId} {
+    allow read: if owner(uid) && (admin() || active(uid));
+    allow create: if owner(uid) && (admin() || active(uid)) && allowedRecordFields();
+    allow delete: if owner(uid) && (admin() || active(uid));
+   }
+   match /trips/{tripId} {
+    allow read: if owner(uid) && (admin() || active(uid));
+    allow create: if owner(uid) && (admin() || active(uid)) && allowedTripFields();
+    allow delete: if owner(uid) && (admin() || active(uid));
+   }
   }
   // Company ID equals the owner's authentication UID.
   match /companies/{company} {
    allow get: if active(company) && (owner(company) || member(company));
    allow create, update: if owner(company) && active(company);
-   allow update: if active(company) && operator(company) &&
-     request.resource.data.diff(resource.data).affectedKeys().hasOnly(['finance','history']);
+   match /movements/{movementId} {
+    allow read: if active(company) && (owner(company) || member(company));
+    allow create: if active(company) && (owner(company) || operator(company)) && allowedRecordFields();
+    allow delete: if active(company) && owner(company);
+   }
+   match /trips/{tripId} {
+    allow read: if active(company) && (owner(company) || member(company));
+    allow create: if active(company) && (owner(company) || operator(company)) && allowedTripFields();
+    allow delete: if active(company) && owner(company);
+   }
    match /members/{uid} {
     allow get: if active(company) && (owner(company) || owner(uid));
     allow list: if active(company) && owner(company);
