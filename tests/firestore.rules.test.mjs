@@ -69,8 +69,8 @@ test('Empleados y dueño pueden leer empresa mientras licencia siga activa', asy
   await assertFails(getDoc(company(clientA)));
 });
 
-test('Operador escribe finanzas pero no modifica flota ni miembros', async () => {
-  await assertSucceeds(updateDoc(company(employeeId),{finance:[{amount:100,kind:'gasto'}]}));
+test('Operador no escribe arrays legacy, flota ni miembros', async () => {
+  await assertFails(updateDoc(company(employeeId),{finance:[{amount:100,kind:'gasto'}]}));
   await assertFails(updateDoc(company(employeeId),{fleet:{trucks:[{plate:'INTRUSO'}]}}));
   await assertFails(setDoc(member(employeeId,employeeId),{role:'owner'}));
   await assertFails(deleteDoc(member(employeeId,readerId)));
