@@ -204,3 +204,30 @@ test('Renovar la suscripción vuelve a habilitar al cliente y a la empresa', asy
   await assertSucceeds(getDoc(account(clientA)));
   await assertSucceeds(getDoc(company(employeeId)));
 });
+
+test('Suspensión reversible conserva registro pero bloquea todas las consultas privadas', async () => {
+  await assertSucceeds(getDoc(account(clientA)));
+  await assertSucceeds(setDoc(license(clientA),{
+    status:'suspended',expiresAt:Timestamp.fromMillis(0),expires:'1970-01-01'
+  },{merge:true}));
+  const snap=await assertSucceeds(getDoc(license(clientA)));
+  assert.equal(snap.data().status,'suspended');
+  await assertFails(getDoc(account(clientA)));
+  await assertFails(getDocs(collection(as(clientA),'accounts',clientA,'movements')));
+  await assertSucceeds(setDoc(license(clientA),{
+    status:'active',expiresAt:Timestamp.fromMillis(Date.now()+30*86400000)
+  },{merge:true}));
+  await assertSucceeds(getDoc(account(clientA)));
+});
+test('Suspender la licencia del dueño bloquea a todos los empleados y reactivar restablece', async () => {
+  await assertSucceeds(getDoc(company(employeeId)));
+  await assertSucceeds(setDoc(license(ownerId),{
+    status:'suspended',expiresAt:Timestamp.fromMillis(0)
+  },{merge:true}));
+  await assertFails(getDoc(company(employeeId)));
+  await assertFails(getDoc(company(ownerId)));
+  await assertSucceeds(setDoc(license(ownerId),{
+    status:'active',expiresAt:Timestamp.fromMillis(Date.now()+30*86400000)
+  },{merge:true}));
+  await assertSucceeds(getDoc(company(employeeId)));
+});
