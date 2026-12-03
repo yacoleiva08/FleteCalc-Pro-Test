@@ -1,0 +1,43 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function signed() { return request.auth != null; }
+  function owner(uid) { return signed() && request.auth.uid == uid; }
+  function admin() { return owner('KNoelWSfLQb6xKW7OCgCISav68E3'); }
+  function active(uid) {
+   return exists(/databases/$(database)/documents/subscribers/$(uid)) &&
+    get(/databases/$(database)/documents/subscribers/$(uid)).data.expiresAt > request.time;
+  }
+  function member(company) {
+   return signed() && exists(/databases/$(database)/documents/companies/$(company)/members/$(request.auth.uid));
+  }
+  function operator(company) {
+   return member(company) && get(/databases/$(database)/documents/companies/$(company)/members/$(request.auth.uid)).data.role == 'operator';
+  }
+  match /config/pricing { allow read: if true; allow write: if admin(); }
+  match /notices/{id} { allow read: if true; allow write: if admin(); }
+  match /subscribers/{uid} {
+   allow get: if admin() || owner(uid);
+   allow list, write: if admin();
+  }
+  match /accounts/{uid} {
+   allow read, write: if owner(uid) && (admin() || active(uid));
+  }
+  // Company ID equals the owner's authentication UID.
+  match /companies/{company} {
+   allow get: if active(company) && (owner(company) || member(company));
+   allow create, update: if owner(company) && active(company);
+   allow update: if active(company) && operator(company) &&
+     request.resource.data.diff(resource.data).affectedKeys().hasOnly(['finance','history']);
+   match /members/{uid} {
+    allow get: if active(company) && (owner(company) || owner(uid));
+    allow list: if active(company) && owner(company);
+    allow create, update: if active(company) && owner(company) && uid != company &&
+     request.resource.data.keys().hasOnly(['role']) &&
+     request.resource.data.role in ['operator','reader'];
+    allow delete: if owner(company);
+   }
+  }
+  match /{document=**} { allow read, write: if false; }
+ }
+}
