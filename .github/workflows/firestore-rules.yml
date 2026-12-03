@@ -17,5 +17,7 @@ jobs:
           java-version: '21'
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Validate JavaScript, interface and environment
+        run: node --test tests/static.test.mjs
       - name: Test rules using isolated Firestore emulator
         run: npm run test:emulator

@@ -801,7 +801,7 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import { getDocs,
-      getFirestore, collection, doc, getDoc, setDoc, addDoc, deleteDoc,
+      getFirestore, collection, doc, getDoc, setDoc, addDoc, deleteDoc, serverTimestamp, writeBatch,
       onSnapshot, query, orderBy
     } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
@@ -886,6 +886,8 @@
     let currentSession = null;
     let fleet = {type:'particular',name:'',trucks:[],drivers:[]};
     let finance = [], financeBusy = false;
+    let legacyFinance = [], legacyTrips = [], liveFinance = [], liveTrips = [];
+    let recordScope = null, recordUnsubscribers = [];
     let rateMode = 'ton';
     let lastCalc = {};
     localStorage.removeItem('fc_session');
@@ -1046,6 +1048,7 @@
       if(membershipUnsubscribe) membershipUnsubscribe(); membershipUnsubscribe=null;
       companyContext = null; document.getElementById('employeeList').replaceChildren(); document.getElementById('companyOwnerControls').classList.add('hidden'); document.getElementById('companyStatus').textContent='';
       document.getElementById('companyJoin').classList.add('hidden');
+      clearRecordScope();
       finance = [];
       fleet = {type:'particular',name:'',trucks:[],drivers:[]};
       currentSession = null; subscribers = []; tripHistory = []; userParams = {...defaultParams}; lastCalc = {};
@@ -1066,11 +1069,10 @@
           const snap = await getDoc(doc(db,'accounts',user.uid));
           if (generation !== authGeneration) return;
           const data = snap.data() || {};
-          finance = Array.isArray(data.finance) ? data.finance : [];
           fleet = {type:'particular',name:'',trucks:[],drivers:[],...(data.fleet || {})};
           userParams = {...defaultParams,...(data.params || {})};
-          tripHistory = Array.isArray(data.history) ? data.history : [];
           currentSession = {uid:user.uid, role, name:user.email, plate:'', expires:license?.expires || ''};
+          selectRecordScope('accounts',user.uid,data.finance,data.history);
           initApp(); switchTab('cotizador');
         } catch { if(generation!==authGeneration)return; hideSession(); authMessage('No se pudo cargar la cuenta.'); }
       };
@@ -1103,6 +1105,51 @@
       } else await setDoc(doc(db,'accounts',currentSession.uid),{[field]:value},{merge:true});
     }
 
+    function recordCollection(type) {
+      const ctx=recordScope;
+      if(!ctx || !currentSession || auth.currentUser?.uid!==currentSession.uid) throw Error('Sesión no válida para registros');
+      if(ctx.type==='companies' && (!companyContext || companyContext.id!==ctx.id)) throw Error('Espacio empresarial inactivo');
+      return collection(db,ctx.type,ctx.id,type);
+    }
+    function mergeRecords(){
+      finance=[...legacyFinance.map((x,i)=>({...x,id:'legacy-finance-'+i,__legacy:true})),...liveFinance];
+      tripHistory=[...liveTrips,...legacyTrips.map((x,i)=>({...x,id:'legacy-trip-'+i,__legacy:true}))];
+      if(currentSession){renderFinance();renderHistory();}
+    }
+    function clearRecordScope(){
+      recordUnsubscribers.forEach(stop=>stop());
+      recordUnsubscribers=[];
+      recordScope=null;
+      legacyFinance=[];legacyTrips=[];liveFinance=[];liveTrips=[];
+      finance=[];tripHistory=[];
+    }
+    function selectRecordScope(type,id,oldFinance,oldTrips){
+      const key=type+'/'+id;
+      legacyFinance=Array.isArray(oldFinance)?oldFinance:[];
+      legacyTrips=Array.isArray(oldTrips)?oldTrips:[];
+      if(recordScope?.key===key){mergeRecords();return;}
+      clearRecordScope();
+      recordScope={type,id,key};
+      // Los registros históricos anteriores quedan visibles, sin modificarlos ni borrarlos.
+      legacyFinance=Array.isArray(oldFinance)?oldFinance:[];
+      legacyTrips=Array.isArray(oldTrips)?oldTrips:[];
+      mergeRecords();
+      const target=recordScope;
+      for(const [typeName,field] of [['movements','finance'],['trips','trips']]){
+        const stop=onSnapshot(collection(db,type,id,typeName),snap=>{
+          if(recordScope!==target)return;
+          const list=snap.docs.map(d=>({...d.data(),id:d.id,__legacy:false}));
+          if(field==='finance')liveFinance=list;
+          else liveTrips=list.sort((a,b)=>(b.createdAt?.toMillis?.()||0)-(a.createdAt?.toMillis?.()||0));
+          mergeRecords();
+        },err=>{
+          if(recordScope!==target)return;
+          console.error('Error de permisos al leer registros:',err);
+          alert('No se pudieron consultar los registros en la nube. Verificá las reglas de Firebase Test.');
+        });
+        recordUnsubscribers.push(stop);
+      }
+    }
     let fleetBusy = false;
     async function persistFleet(next) {
       if (companyContext && companyContext.role!=='owner') return alert('No tenés permiso para modificar la flota compartida.');
@@ -1167,23 +1214,32 @@
     }
     const localDay = () => new Date().toLocaleDateString('sv-SE',{timeZone:'America/Argentina/Buenos_Aires'});
     window.renderFinanceFields = () => document.getElementById('finLiters').classList.toggle('hidden',document.getElementById('finKind').value!=='combustible');
-    async function persistFinance(next) {
-      if (!currentSession || financeBusy) return;
-      financeBusy = true;
-      const uid = currentSession.uid;
-      try { await saveAccount('finance',next); if(currentSession?.uid===uid){finance=next;renderFinance();} }
-      catch { alert('No se pudo guardar el movimiento.'); }
-      finally { financeBusy=false; }
+    async function persistFinance(entry) {
+      if(!currentSession||financeBusy)return;
+      if(companyContext?.role==='reader') return alert('Los lectores no pueden registrar movimientos.');
+      financeBusy=true;
+      try{
+        await addDoc(recordCollection('movements'),{...entry,createdBy:auth.currentUser.uid,createdAt:serverTimestamp()});
+        document.getElementById('finAmount').value='';
+        document.getElementById('finLiters').value='';
+        document.getElementById('finNote').value='';
+      }catch(err){console.error('No se guardó el movimiento:',err);alert('No se pudo registrar el movimiento en Firebase.');}
+      finally{financeBusy=false;}
     }
     window.addFinance = () => {
       const plate=document.getElementById('finTruck').value, date=document.getElementById('finDate').value, kind=document.getElementById('finKind').value;
       const amount=Number(document.getElementById('finAmount').value), liters=kind==='combustible'?Number(document.getElementById('finLiters').value):0;
       const note=document.getElementById('finNote').value.trim();
       if(!fleet.trucks.some(t=>t.plate===plate)||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!['ingreso','combustible','mantenimiento','gasto'].includes(kind)||!Number.isFinite(amount)||amount<=0||amount>1e12||(kind==='combustible'&&(!Number.isFinite(liters)||liters<=0))) return alert('Completá camión, fecha, importe y litros cuando corresponda.');
-      if(finance.length>=500) return alert('Límite inicial de 500 movimientos. Contactá al administrador.');
-      persistFinance([...finance,{id:crypto.randomUUID(),plate,date,kind,amount,liters,note}]);
+      persistFinance({plate,date,kind,amount,liters,note});
     };
-    window.removeFinance = id => {if(confirm('¿Eliminar este movimiento?')) persistFinance(finance.filter(x=>x.id!==id));};
+    window.removeFinance = async id => {
+      if(companyContext && companyContext.role!=='owner') return alert('Solo el dueño puede eliminar movimientos compartidos.');
+      if(id.startsWith('legacy-finance-'))return alert('Este movimiento es anterior a la actualización. Se conserva sin modificaciones para evitar perder información.');
+      if(!confirm('¿Eliminar este movimiento?'))return;
+      try{await deleteDoc(doc(recordCollection('movements'),id));}
+      catch(err){console.error(err);alert('No se pudo eliminar el movimiento.');}
+    };
     window.renderFinance = function(){
       const month=document.getElementById('finMonth'),date=document.getElementById('finDate');
       if(!month.value) month.value=localDay().slice(0,7); if(!date.value) date.value=localDay();
@@ -1225,7 +1281,7 @@
       const body=table.createTBody();for(const x of stats){const row=body.insertRow();for(const value of [x.plate,fmtMoney(x.income),fmtMoney(x.out),fmtMoney(x.income-x.out),x.income>0?fmtDec((x.income-x.out)/x.income*100,1)+'%':'—']){const cell=row.insertCell();cell.className='p-2 whitespace-nowrap';cell.textContent=value;}}
       ranking.append(table);
       const list=document.getElementById('finRows');list.replaceChildren();
-      rows.forEach(x=>{const row=document.createElement('div');row.className='flex justify-between gap-2 bg-slate-900 rounded-xl p-3 text-xs';const label=document.createElement('span');label.textContent=[x.date,x.plate,x.kind,fmtMoney(x.amount),x.liters?x.liters+' L':'',x.note].filter(Boolean).join(' · ');const b=document.createElement('button');b.textContent='Eliminar';b.className='text-rose-400';b.onclick=()=>removeFinance(x.id);row.append(label,b);list.append(row);});
+      rows.forEach(x=>{const row=document.createElement('div');row.className='flex justify-between gap-2 bg-slate-900 rounded-xl p-3 text-xs';const label=document.createElement('span');label.textContent=[x.date,x.plate,x.kind,fmtMoney(x.amount),x.liters?x.liters+' L':'',x.note].filter(Boolean).join(' · ');const b=document.createElement('button');b.textContent='Eliminar';b.className='text-rose-400';b.disabled=!!x.__legacy||(!!companyContext&&companyContext.role!=='owner');b.onclick=()=>removeFinance(x.id);row.append(label,b);list.append(row);});
       renderFinanceFields();
     };
     let companyContext = null;
@@ -1269,10 +1325,9 @@
         const apply=data=>{
           if(companyContext!==ctx||auth.currentUser?.uid!==uid)return;
           fleet={type:'empresa',name:data.name||'',trucks:[],drivers:[],...(data.fleet||{})};
-          finance=Array.isArray(data.finance)?data.finance:[];
-          tripHistory=Array.isArray(data.history)?data.history:[];
           userParams={...defaultParams,...(data.params||{})};
           currentSession={uid,role:'user',name:auth.currentUser.email,plate:'',expires:''};
+          selectRecordScope('companies',id,data.finance,data.history);
           initApp();renderFleet();renderFinance();renderHistory();
         };
         apply(snap.data()); switchTab('empresa');
@@ -1522,9 +1577,12 @@
     };
 
     window.saveTripToHistory = async function () {
-      tripHistory.unshift({ ...lastCalc });
-      try { await saveAccount('history',tripHistory); } catch { tripHistory.shift(); alert('No se guardó el viaje.'); return; }
-      renderHistory();
+      if(companyContext?.role==='reader') return alert('Los lectores no pueden guardar viajes.');
+      if(!currentSession)return;
+      try {
+        const data={...lastCalc,route:String(lastCalc.route||'').slice(0,200)};
+        await addDoc(recordCollection('trips'),{...data,createdBy:auth.currentUser.uid,createdAt:serverTimestamp()});
+      }catch(err){console.error(err);alert('No se guardó el viaje en Firebase.');return;}
       const toast = document.getElementById('saveToast');
       toast.classList.remove('hidden');
       setTimeout(() => toast.classList.add('hidden'), 2500);
@@ -1549,8 +1607,17 @@
     }
 
     window.clearHistory = async function () {
-      try { await saveAccount('history',[]); tripHistory = []; } catch { alert('No se pudo borrar el historial.'); return; }
-      renderHistory();
+      if(companyContext && companyContext.role!=='owner') return alert('Solo el dueño puede borrar viajes compartidos.');
+      if(legacyTrips.length) return alert('Tenés viajes del formato anterior. No se borrarán automáticamente; exportá tus datos antes de migrarlos.');
+      if(!confirm('¿Eliminar todos los viajes guardados en este espacio? Esta acción no se puede deshacer.'))return;
+      try {
+        const snap=await getDocs(recordCollection('trips'));
+        for(let i=0;i<snap.docs.length;i+=400){
+          const batch=writeBatch(db);
+          snap.docs.slice(i,i+400).forEach(d=>batch.delete(d.ref));
+          await batch.commit();
+        }
+      }catch(err){console.error(err);alert('No se pudo completar el borrado del historial.');}
     };
 
     window.exportHistoryCSV = function () {
