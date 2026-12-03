@@ -318,12 +318,19 @@
           <input id="joinCompanyId" placeholder="Identificador de empresa (solo empleados)" maxlength="128" class="w-full p-3 rounded-xl bg-black text-white">
           <button type="button" onclick="joinCompany()" class="p-3 rounded-xl bg-slate-700 text-white">Entrar como empleado</button>
         </div>
+        <div id="mpSubscribePanel" class="hidden rounded-xl border border-sky-500/50 bg-sky-500/10 p-3 space-y-2">
+          <p class="text-sm font-bold text-white">Suscripción automática con Mercado Pago</p>
+          <p class="text-xs text-slate-300">ARS $10.000 cada mes. El acceso se habilita cuando Mercado Pago confirma el cobro, no al volver del checkout.</p>
+          <button id="mpPayButton" onclick="startMercadoPagoSubscription()" class="w-full p-3 rounded-xl bg-sky-500 text-black font-bold">Suscribirme con Mercado Pago</button>
+          <button onclick="resendVerificationEmail()" class="text-xs text-sky-400 underline">Reenviar verificación de correo</button>
+          <p id="mpPayStatus" class="text-xs text-slate-300" role="status" aria-live="polite"></p>
+        </div>
         <p id="authError" class="hidden text-xs text-rose-400"></p>
         <button onclick="handleLogin()" class="w-full p-3 rounded-xl bg-sky-500 text-black font-bold">Ingresar</button>
         <button onclick="registerAccount()" class="w-full p-3 rounded-xl border border-sky-500 text-sky-400">Crear cuenta</button>
         <button onclick="resetPassword()" class="text-xs text-sky-400">Recuperar contraseña</button>
         <button onclick="logout()" class="block text-xs text-slate-400">Cerrar sesión</button>
-        <p class="text-xs text-slate-400">La suscripción se activa manualmente después del pago. No compartas tu contraseña.</p>
+        <p class="text-xs text-slate-400">Nunca compartas tu contraseña. Durante las pruebas, también podés solicitar la activación manual.</p>
       </div>
 
       <div class="panel-card rounded-2xl p-5 border-sky-500/35 space-y-4">
@@ -808,7 +815,8 @@
       onSnapshot, query, orderBy
     } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
-    import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification, sendPasswordResetEmail, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-functions.js";
     const firebaseConfig = {
  apiKey: "AIzaSyA2qKDE0LK-XLMa1afvZ9LJ4yFgVDB3oNQ",
  authDomain: "fletecalc-pro-test.firebaseapp.com",
@@ -820,6 +828,7 @@
 
     const app = initializeApp(firebaseConfig);
     const db = getFirestore(app);
+    const paymentFunctions = getFunctions(app,'southamerica-east1');
 
     // ==================== FORMATEO ARGENTINO ====================
     const fmtMoney = (v) => '$ ' + (Number(v) || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -1039,8 +1048,41 @@
       catch { authMessage('No se pudo ingresar. Revisá tus datos.'); }
     };
     window.registerAccount = async () => {
-      try { await createUserWithEmailAndPassword(auth, ...credentials()); }
+      try { const result=await createUserWithEmailAndPassword(auth, ...credentials()); await sendEmailVerification(result.user); }
       catch { authMessage('No se pudo crear la cuenta. Usá un correo válido y una contraseña segura.'); }
+    };
+    window.resendVerificationEmail=async()=>{
+      const user=auth.currentUser;
+      if(!user)return authMessage('Primero iniciá sesión.');
+      try{await sendEmailVerification(user);authMessage('Te enviamos un correo para verificar tu dirección.');}
+      catch{authMessage('No se pudo reenviar el correo de verificación.');}
+    };
+    window.startMercadoPagoSubscription=async()=>{
+      const user=auth.currentUser;
+      if(!user)return authMessage('Primero iniciá sesión o creá una cuenta.');
+      const button=document.getElementById('mpPayButton');
+      const status=document.getElementById('mpPayStatus');
+      button.disabled=true;
+      status.textContent='Verificando cuenta y preparando enlace de Mercado Pago...';
+      try{
+        await user.reload();
+        await user.getIdToken(true);
+        if(!auth.currentUser?.emailVerified){
+          status.textContent='Verificá tu correo electrónico desde el mensaje que recibiste antes de pagar.';
+          return;
+        }
+        const result=await httpsCallable(paymentFunctions,'createMercadoPagoSubscription')({});
+        const url=result.data?.url;
+        const parsed=new URL(url);
+        if(parsed.protocol!=='https:'||!(parsed.hostname==='mercadopago.com.ar'||parsed.hostname.endsWith('.mercadopago.com.ar')||parsed.hostname==='mercadopago.com'||parsed.hostname.endsWith('.mercadopago.com'))){
+          throw Error('URL de pago inválida');
+        }
+        status.textContent='Abriendo Mercado Pago...';
+        window.location.assign(url);
+      }catch(error){
+        console.error('Error de suscripción:',error);
+        status.textContent='No se pudo crear el enlace de pago. Si la integración todavía no está habilitada, usá WhatsApp para solicitar el alta.';
+      }finally{button.disabled=false;}
     };
     window.resetPassword = async () => {
       try { await sendPasswordResetEmail(auth, credentials()[0]); authMessage('Si existe la cuenta, recibirás instrucciones por correo.'); }
@@ -1051,6 +1093,7 @@
       if(membershipUnsubscribe) membershipUnsubscribe(); membershipUnsubscribe=null;
       companyContext = null; document.getElementById('employeeList').replaceChildren(); document.getElementById('companyOwnerControls').classList.add('hidden'); document.getElementById('companyStatus').textContent='';
       document.getElementById('companyJoin').classList.add('hidden');
+      document.getElementById('mpSubscribePanel').classList.add('hidden');
       clearRecordScope();
       finance = [];
       fleet = {type:'particular',name:'',trucks:[],drivers:[]};
@@ -1066,6 +1109,7 @@
       stopSubs = stopLicense = null;
       hideSession();
       if (!user) return;
+      if(user.uid!==ADMIN_UID)document.getElementById('mpSubscribePanel').classList.remove('hidden');
       document.getElementById('loginPassword').value = '';
       const activate = async (role, license) => {
         try {
