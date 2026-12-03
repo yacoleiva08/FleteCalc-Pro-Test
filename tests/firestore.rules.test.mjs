@@ -136,16 +136,20 @@ const trip = () => ({
   date:'03/12/2026',route:'Buenos Aires - Rosario',totalKm:300,gross:900000,
   totalCost:500000,net:400000,minSuggested:600000,createdBy:employeeId,createdAt:serverTimestamp()
 });
-test('Operadores simultáneos pueden guardar movimientos independientes sin sobrescritura', async () => {
-  const source=collection(as(employeeId),'companies',ownerId,'movements');
+test('Dos empleados distintos escriben simultáneamente sin sobrescribir movimientos', async () => {
+  const second='company-operator-2';
+  await env.withSecurityRulesDisabled(async ctx => {
+    await setDoc(doc(ctx.firestore(),'companies',ownerId,'members',second),{role:'operator'});
+  });
   const [a,b]=await Promise.all([
-    assertSucceeds(addDoc(source,record('AE123FG',235000))),
-    assertSucceeds(addDoc(source,record('AB123CD',100000)))
+    assertSucceeds(addDoc(collection(as(employeeId),'companies',ownerId,'movements'),record('AE123FG',235000))),
+    assertSucceeds(addDoc(collection(as(second),'companies',ownerId,'movements'),{...record('AB123CD',100000),createdBy:second}))
   ]);
   assert.notEqual(a.id,b.id);
   const snap=await assertSucceeds(getDocs(collection(as(ownerId),'companies',ownerId,'movements')));
   assert.equal(snap.size,2);
   assert.equal(snap.docs.reduce((sum,d)=>sum+d.data().amount,0),335000);
+  assert.equal(new Set(snap.docs.map(d=>d.data().createdBy)).size,2);
 });
 test('Un lector puede ver movimientos pero no crearlos ni borrarlos', async () => {
   const docs=collection(as(employeeId),'companies',ownerId,'movements');
@@ -185,4 +189,18 @@ test('Vencimiento de suscripción bloquea registros individuales', async () => {
   });
   await assertFails(addDoc(collection(as(employeeId),'companies',ownerId,'movements'),record()));
   await assertFails(getDocs(collection(as(readerId),'companies',ownerId,'trips')));
+});
+
+test('Renovar la suscripción vuelve a habilitar al cliente y a la empresa', async () => {
+  await env.withSecurityRulesDisabled(async ctx => {
+    const db=ctx.firestore();
+    await setDoc(doc(db,'subscribers',clientA),{expiresAt:Timestamp.fromMillis(Date.now()-86400000)});
+    await setDoc(doc(db,'subscribers',ownerId),{expiresAt:Timestamp.fromMillis(Date.now()-86400000)});
+  });
+  await assertFails(getDoc(account(clientA)));
+  await assertFails(getDoc(company(employeeId)));
+  await assertSucceeds(setDoc(doc(as(adminId),'subscribers',clientA),{expiresAt:Timestamp.fromMillis(Date.now()+86400000)}));
+  await assertSucceeds(setDoc(doc(as(adminId),'subscribers',ownerId),{expiresAt:Timestamp.fromMillis(Date.now()+86400000)}));
+  await assertSucceeds(getDoc(account(clientA)));
+  await assertSucceeds(getDoc(company(employeeId)));
 });
