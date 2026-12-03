@@ -40,3 +40,9 @@ test('Panel de suscriptores ofrece búsqueda y gestión reversible',()=>{
  assert.match(html,/window\.editSubscriber=async idx/);
  assert.doesNotMatch(html,/deleteDoc\(doc\(db,'subscribers',sub\.id\)\)/);
 });
+
+test('Las cuentas antiguas pueden seguir sin correo y estado, sin migración obligatoria',()=>{
+ assert.match(html,/if\(s\.status==='suspended'\)return 'suspended'/);
+ assert.match(html,/s\.email\|\|'Sin correo'/);
+ assert.match(html,/expiresAt:new Date\(0\)/);
+});
