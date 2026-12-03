@@ -30,3 +30,13 @@ test('Movimientos y viajes nuevos usan subcolecciones',()=>{
  assert.doesNotMatch(html,/saveAccount\('finance',/);
  assert.doesNotMatch(html,/saveAccount\('history',/);
 });
+
+test('Panel de suscriptores ofrece búsqueda y gestión reversible',()=>{
+ for(const id of ['subscriberSearch','subscriberStatusFilter','subscribersSummary','newSubEmail']){
+   assert.match(html,new RegExp('id="'+id+'"'));
+ }
+ assert.match(html,/status:'suspended',suspendedAt:serverTimestamp\(\),expiresAt:new Date\(0\)/);
+ assert.match(html,/window\.renewSubscriber=async idx/);
+ assert.match(html,/window\.editSubscriber=async idx/);
+ assert.doesNotMatch(html,/deleteDoc\(doc\(db,'subscribers',sub\.id\)\)/);
+});
