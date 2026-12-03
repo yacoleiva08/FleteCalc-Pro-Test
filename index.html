@@ -1260,9 +1260,9 @@
       document.getElementById('employeeList').replaceChildren();
       try {
         const snap=await getDoc(doc(db,'companies',id));
-        if(!snap.exists()||auth.currentUser?.uid!==uid) return;
+        if(!snap.exists()||auth.currentUser?.uid!==uid) { alert('No se encontró la empresa o cambió la sesión.'); return; }
         const role=uid===id?'owner':(await getDoc(doc(db,'companies',id,'members',uid))).data()?.role;
-        if(!['owner','operator','reader'].includes(role)||auth.currentUser?.uid!==uid) return;
+        if(!['owner','operator','reader'].includes(role)||auth.currentUser?.uid!==uid) { alert('No tenés permiso para acceder a esta empresa.'); return; }
         if(companyUnsubscribe) companyUnsubscribe();
         companyContext={id,uid,role};
         const ctx=companyContext;
@@ -1283,7 +1283,8 @@
             const nextRole=memberSnap.data()?.role;
             if(!memberSnap.exists() || !['operator','reader'].includes(nextRole)){
               hideSession();
-              authMessage('El dueño revocó tu acceso empresarial. Cerrá sesión y volvé a ingresar para usar tu cuenta personal.');
+              authMessage('Tu acceso a Transporte Prueba fue revocado. Ya no podés consultar sus datos.');
+              alert('El dueño revocó tu acceso empresarial. Los datos compartidos ya no están disponibles.');
             } else if(nextRole!==ctx.role){
               ctx.role=nextRole;
               document.getElementById('companyStatus').textContent=(snap.data().name||'Empresa')+' · '+id+' · '+nextRole;
@@ -1297,7 +1298,7 @@
         }
         document.getElementById('companyStatus').textContent=(snap.data().name||'Empresa')+' · '+id+' · '+role;
         if(role==='owner'){document.getElementById('companyOwnerControls').classList.remove('hidden');await refreshEmployees();}
-      } catch { authMessage('Empresa no disponible o sin permiso.'); }
+      } catch { alert('No tenés acceso a esta empresa, o no se pudo consultar Firebase.'); }
     };
     async function refreshEmployees(){
       const ctx=companyContext;if(!ctx||ctx.role!=='owner')return;
