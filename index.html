@@ -658,25 +658,26 @@
 
       <!-- TAB: PANEL ADMIN -->
       <div id="view-flota" class="hidden space-y-5">
+        <div id="fleetModeNotice" role="status" class="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-200"></div>
         <div class="panel-card rounded-2xl p-5 space-y-3">
           <h3 class="font-bold text-white">Perfil de transporte</h3>
           <select id="fleetType" class="w-full p-3 rounded-xl bg-black text-white border border-slate-700"><option value="particular">Camionero particular</option><option value="empresa">Empresa de transporte</option></select>
           <input id="fleetName" maxlength="120" placeholder="Nombre o razón social" class="w-full p-3 rounded-xl bg-black text-white border border-slate-700">
           <button id="saveFleetProfileButton" onclick="saveFleetProfile()" class="bg-sky-500 text-black font-bold rounded-xl p-3">Guardar perfil</button>
           <p id="fleetSaveStatus" role="status" aria-live="polite" class="text-xs text-slate-400">Los cambios se guardan en Firebase.</p>
-          <p class="text-xs text-slate-400">La flota pertenece a esta cuenta. El acceso compartido con empleados todavía no está habilitado.</p>
+          <p class="text-xs text-slate-400">Para compartir camiones, primero entrá a la pestaña Empresa y presioná «Abrir empresa». Los camiones personales no se trasladan automáticamente.</p>
         </div>
         <div class="panel-card rounded-2xl p-5 space-y-3">
           <h3 class="font-bold text-white">Camiones</h3>
           <input id="fleetPlate" maxlength="15" placeholder="Patente" class="w-full p-3 rounded-xl bg-black text-white border border-slate-700">
           <input id="fleetModel" maxlength="100" placeholder="Marca y modelo" class="w-full p-3 rounded-xl bg-black text-white border border-slate-700">
-          <button onclick="addFleetItem('trucks')" class="bg-sky-500 text-black font-bold rounded-xl p-3">Agregar camión</button>
+          <button id="fleetAddTruckButton" onclick="addFleetItem('trucks')" class="bg-sky-500 text-black font-bold rounded-xl p-3">Agregar camión</button>
           <div id="fleetTrucks" class="space-y-2"></div>
         </div>
         <div class="panel-card rounded-2xl p-5 space-y-3">
           <h3 class="font-bold text-white">Choferes</h3>
           <input id="fleetDriver" maxlength="120" placeholder="Nombre del chofer" class="w-full p-3 rounded-xl bg-black text-white border border-slate-700">
-          <button onclick="addFleetItem('drivers')" class="bg-sky-500 text-black font-bold rounded-xl p-3">Agregar chofer</button>
+          <button id="fleetAddDriverButton" onclick="addFleetItem('drivers')" class="bg-sky-500 text-black font-bold rounded-xl p-3">Agregar chofer</button>
           <div id="fleetDrivers" class="space-y-2"></div>
         </div>
       </div>
@@ -1103,6 +1104,7 @@
 
     let fleetBusy = false;
     async function persistFleet(next) {
+      if (companyContext && companyContext.role!=='owner') return alert('No tenés permiso para modificar la flota compartida.');
       const status=document.getElementById('fleetSaveStatus');
       if (fleetBusy) { status.textContent='Guardado anterior en curso. Intentá nuevamente.'; return; }
       if (!currentSession) { status.textContent='Necesitás iniciar sesión.'; return; }
@@ -1126,6 +1128,7 @@
     }
     window.saveFleetProfile = () => persistFleet({...fleet,type:document.getElementById('fleetType').value,name:document.getElementById('fleetName').value.trim()});
     window.addFleetItem = kind => {
+      if (companyContext && companyContext.role!=='owner') return alert('Solo el dueño puede modificar la flota compartida.');
       if (!['trucks','drivers'].includes(kind)) return;
       const plate = document.getElementById('fleetPlate').value.trim().toUpperCase();
       const model = document.getElementById('fleetModel').value.trim();
@@ -1136,10 +1139,18 @@
       persistFleet({...fleet,[kind]:[...fleet[kind],kind==='trucks'?{plate,model}:{name}]});
     };
     window.removeFleetItem = (kind,i) => {
+      if (companyContext && companyContext.role!=='owner') return alert('Solo el dueño puede eliminar vehículos y choferes.');
       if (!['trucks','drivers'].includes(kind) || !confirm('¿Eliminar registro?')) return;
       persistFleet({...fleet,[kind]:fleet[kind].filter((_,j)=>j!==i)});
     };
     function renderFleet() {
+      const shared=!!companyContext;
+      const canEdit=!shared||companyContext.role==='owner';
+      document.getElementById('fleetModeNotice').textContent = shared
+        ? 'FLOTA COMPARTIDA: '+(fleet.name||'Empresa')+' · Tu rol: '+companyContext.role+'. Los cambios autorizados se guardan para todos los miembros.'
+        : 'FLOTA PERSONAL: estos camiones solo pertenecen a tu usuario. Para que los vea un empleado, entrá primero en Empresa → Abrir empresa y después agregá el camión.';
+      for(const id of ['fleetType','fleetName','saveFleetProfileButton','fleetPlate','fleetModel','fleetDriver','fleetAddTruckButton','fleetAddDriverButton'])
+        document.getElementById(id).disabled=!canEdit;
       document.getElementById('fleetType').value = fleet.type;
       document.getElementById('fleetName').value = fleet.name;
       for (const [kind,id] of [['trucks','fleetTrucks'],['drivers','fleetDrivers']]) {
@@ -1148,7 +1159,7 @@
         fleet[kind].forEach((item,i)=>{
           const row = document.createElement('div'); row.className='flex justify-between p-3 bg-slate-900 rounded-xl';
           const label = document.createElement('span'); label.textContent = kind==='trucks'?item.plate+' · '+item.model:item.name;
-          const button = document.createElement('button'); button.textContent='Eliminar'; button.className='text-rose-400'; button.onclick=()=>removeFleetItem(kind,i);
+          const button = document.createElement('button'); button.textContent='Eliminar'; button.className='text-rose-400'; button.disabled=!canEdit; button.onclick=()=>removeFleetItem(kind,i);
           row.append(label,button); el.append(row);
         });
       }
@@ -1224,7 +1235,7 @@
       if(!uid || !currentSession || fleet.type!=='empresa') return alert('Guardá primero un perfil de empresa.');
       try {
         const ref=doc(db,'companies',uid);
-        if(!(await getDoc(ref)).exists()) await setDoc(ref,{name:fleet.name});
+        if(!(await getDoc(ref)).exists()) await setDoc(ref,{name:fleet.name, fleet: {type:'empresa',name:fleet.name,trucks:[],drivers:[]}, finance:[],history:[]});
         document.getElementById('companyId').value=uid;
         await openCompany();
       } catch { alert('No se pudo crear la empresa.'); }
