@@ -1666,7 +1666,7 @@
       return Number.isFinite(expiry)&&expiry>Date.now()?'active':'expired';
     };
     const subscriberLabels={active:'Activo',expired:'Vencido',suspended:'Suspendido'};
-    const validSubscriberEmail=mail=>!mail||/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(mail);
+    const validSubscriberEmail=mail=>!mail||/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail);
     window.addSubscriber=async()=>{
       if(currentSession?.role!=='admin')return;
       const id=document.getElementById('newSubCode').value.trim();
